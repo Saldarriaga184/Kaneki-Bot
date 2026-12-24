@@ -1,11 +1,10 @@
-// Kaneki-Bot/handler.js
 import fs from 'fs';
 import axios from 'axios';
 import yts from 'yt-search';
 import { downloadContentFromMessage } from '@whiskeysockets/baileys';
 import { Sticker, StickerTypes } from 'wa-sticker-formatter';
 import { config } from './config.js';
-import { sendKanekiMenu } from './plugins/menu.js';
+
 import { runAntilink, antilinkCommand } from './plugins/antilink.js';
 import { reactInterestingMessage } from './plugins/reactions.js';
 import { startSubbot } from './plugins/subbot.js';
@@ -16,7 +15,6 @@ import { sendJoke } from './plugins/chistes.js';
 import { sendRiddle } from './plugins/acertijos.js';
 import { addXpAndCheckLevel, sendTopLevels } from './plugins/levels.js';
 import { checkBotOnboardingAndSpam } from './plugins/onboarding.js';
-import { mentionAll } from './plugins/tagall.js';
 
 async function downloadMedia(message, type) {
     const stream = await downloadContentFromMessage(message, type);
@@ -37,35 +35,7 @@ function getBody(message) {
     );
 }
 
-async function handleYoutube(sock, m, command, text, prefix, reply) {
-    if (!text) return reply(`❌ Ejemplo: *${prefix}${command} Si Supieras*`);
-    await reply('⏳ Buscando en YouTube...');
-
-    const search = await yts(text);
-    const video = search.videos?.[0];
-    if (!video) return reply('❌ Sin resultados.');
-
-    const format = command === 'ytmp3' ? 'mp3' : 'mp4';
-    const apiUrl = `https://api.vreden.web.id/api/yt${format}?url=${encodeURIComponent(video.url)}`;
-    const { data } = await axios.get(apiUrl);
-    const downloadUrl = data?.result?.download?.url;
-    if (!downloadUrl) return reply('❌ No se pudo generar el enlace de descarga.');
-
-    if (format === 'mp3') {
-        await sock.sendMessage(
-            m.key.remoteJid,
-            { audio: { url: downloadUrl }, mimetype: 'audio/mpeg', fileName: `${video.title}.mp3` },
-            { quoted: m }
-        );
-    } else {
-        await sock.sendMessage(
-            m.key.remoteJid,
-            { video: { url: downloadUrl }, caption: `🎬 *${video.title}*\n👑 ${config.creator}` },
-            { quoted: m }
-        );
-    }
-}
-
+// Registro limpio de comandos: agrega nuevos comandos aquí o en switch(command)
 const commands = {
     async menu({ prefix, fechaActual, reply }) {
         const textMenu = [
@@ -81,11 +51,9 @@ const commands = {
             `│ 📸 ${prefix}ig <link>`,
             `│ 📘 ${prefix}fb <link>`,
             `╰──────────────`,
-            `╭──「 *STICKERS, GRUPOS & EXTRAS* 」`,
+            `╭──「 *STICKERS & EXTRAS* 」`,
             `│ 🖼️ ${prefix}s (imagen/video)`,
             `│ 🎞️ ${prefix}svideo (video + audio)`,
-            `│ 📢 ${prefix}tagall <mensaje>`,
-            `│ 🤫 ${prefix}hidetag <mensaje>`,
             `│ 🤖 ${prefix}subbot`,
             `│ ✨ ${prefix}motivacion`,
             `│ 😂 ${prefix}chiste`,
@@ -103,18 +71,6 @@ const commands = {
 
     async help(ctx) {
         await commands.menu(ctx);
-    },
-
-    async tagall({ sock, m, text, reply }) {
-        await mentionAll(sock, m, text, reply, { silent: false, adminOnly: false });
-    },
-
-    async todos(ctx) {
-        await commands.tagall(ctx);
-    },
-
-    async hidetag({ sock, m, text, reply }) {
-        await mentionAll(sock, m, text, reply, { silent: true, adminOnly: false });
     },
 
     async s({ sock, m, quoted, prefix, fechaActual, reply }) {
@@ -155,9 +111,7 @@ const commands = {
     async svideo({ sock, m, quoted, reply }) {
         await createStickerWithAudio(sock, m, quoted, reply);
     },
-async menu({ sock, m, prefix, fechaActual, reply }) {
-        await sendKanekiMenu(sock, m, prefix, fechaActual, reply);
-    },
+
     async subbot({ sock, m, reply }) {
         await startSubbot(sock, m, reply);
     },
@@ -245,12 +199,42 @@ commands.tt = commands.tiktok;
 commands.instagram = commands.ig;
 commands.facebook = commands.fb;
 
+async function handleYoutube(sock, m, command, text, prefix, reply) {
+    if (!text) return reply(`❌ Ejemplo: *${prefix}${command} Si Supieras*`);
+    await reply('⏳ Buscando en YouTube...');
+
+    const search = await yts(text);
+    const video = search.videos?.[0];
+    if (!video) return reply('❌ Sin resultados.');
+
+    const format = command === 'ytmp3' ? 'mp3' : 'mp4';
+    const apiUrl = `https://api.vreden.web.id/api/yt${format}?url=${encodeURIComponent(video.url)}`;
+    const { data } = await axios.get(apiUrl);
+    const downloadUrl = data?.result?.download?.url;
+    if (!downloadUrl) return reply('❌ No se pudo generar el enlace de descarga.');
+
+    if (format === 'mp3') {
+        await sock.sendMessage(
+            m.key.remoteJid,
+            { audio: { url: downloadUrl }, mimetype: 'audio/mpeg', fileName: `${video.title}.mp3` },
+            { quoted: m }
+        );
+    } else {
+        await sock.sendMessage(
+            m.key.remoteJid,
+            { video: { url: downloadUrl }, caption: `🎬 *${video.title}*\n👑 ${config.creator}` },
+            { quoted: m }
+        );
+    }
+}
+
 export async function handleMessages(sock, m) {
     try {
         const from = m.key.remoteJid;
         const body = getBody(m);
         if (!body) return;
 
+        // 1. Filtros automáticos antes de comandos
         if (await runAntilink(sock, m, body)) return;
         await reactInterestingMessage(sock, m, body);
 
@@ -262,6 +246,7 @@ export async function handleMessages(sock, m) {
 
         await addXpAndCheckLevel(sock, m);
 
+        // 2. Parseo y ejecución del comando
         const args = body.slice(prefix.length).trim().split(/\s+/);
         const command = (args.shift() || '').toLowerCase();
         const handlerFn = commands[command];
